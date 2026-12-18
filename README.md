@@ -1,5 +1,9 @@
 # Binär-Experiment: Kann ein KI-Modell Programme direkt als Maschinencode schreiben?
 
+[![CI](https://github.com/StefanRohringer/binaer-experiment/actions/workflows/ci.yml/badge.svg)](https://github.com/StefanRohringer/binaer-experiment/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+[🇬🇧 English summary (`README.en.md`)](README.en.md) · **🇩🇪 Deutsch**
+
 Ein Sprachmodell bekommt eine Programmieraufgabe und muss die fertige, ausführbare Datei als rohe Bytes
 abliefern: eine komplette ELF64-Datei für Linux x86-64 als Hexdump, ohne Compiler und ohne Assembler.
 Zum Vergleich löst es dieselbe Aufgabe in C, das gcc übersetzt. Neun Aufgaben steigender Größe
