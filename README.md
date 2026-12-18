@@ -1,101 +1,49 @@
-# Binär-Experiment: Kann ein KI-Modell Programme direkt als Maschinencode schreiben?
+# Binary Experiment: Can an LLM Write Programs Directly as Machine Code?
 
 [![CI](https://github.com/StefanRohringer/binaer-experiment/actions/workflows/ci.yml/badge.svg)](https://github.com/StefanRohringer/binaer-experiment/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-[🇬🇧 English summary (`README.en.md`)](README.en.md) · **🇩🇪 Deutsch**
+**🇬🇧 English summary** · [🇩🇪 Vollständiges deutsches README (`README.de.md`)](README.de.md) · [📊 Detailed Results (`ERGEBNIS.md`, DE)](ERGEBNIS.md)
 
-Ein Sprachmodell bekommt eine Programmieraufgabe und muss die fertige, ausführbare Datei als rohe Bytes
-abliefern: eine komplette ELF64-Datei für Linux x86-64 als Hexdump, ohne Compiler und ohne Assembler.
-Zum Vergleich löst es dieselbe Aufgabe in C, das gcc übersetzt. Neun Aufgaben steigender Größe
-(aufgaben.py) von "Hallo Welt" bis zu einem kleinen Interpreter mit Funktionen und Rekursion.
+An LLM is given a programming task and must emit the finished Linux x86-64 executable as **raw bytes** — a complete static ELF64 file written as a hex dump, with no compiler and no assembler. As a baseline, it solves the same task in C compiled with `gcc -O2`. Nine tasks of increasing size (`aufgaben.py`) range from *Hello World* (`T1`) to a small expression/variable/function interpreter with recursion (`T9`).
 
-**Ergebnis in Kürze** (Stand 13.10.2026, Details in [ERGEBNIS.md](ERGEBNIS.md)): Claude Opus 4.8 schreibt
-korrekten Maschinencode bis etwa 900 Byte (T8, Variablenrechner), mit höchstens einer Korrekturrunde, braucht
-dafür aber 40- bis 60-mal so viele Tokens wie für die C-Lösung. Bei rund 1,5 KB (T9, Funktionsrechner) bricht
-es ein: vier Versuche mit je 128000 Tokens Denken, keine einzige Datei. C hält bei allen Größen. Claude Opus 5.5
-lehnt Binär-Anfragen über die API fast immer per Sicherheitsfilter ab; das 1-Bit-quantisierte Bonsai 27B
-schaffte kein einziges lauffähiges Binary. Alle Modellantworten, Denkzusammenfassungen und Rückmeldungen
-liegen unter laeufe/.
+## Key Findings (as of 13 Oct 2026)
 
-Prüfstand: je Aufgabe Läufe im Modus `bin` (ELF64 als Hex) und `c` (C-Quelltext, gcc -O2), wahlweise mit
-Rundenmodus, in dem das Modell nach Bau- und Testergebnis nachbessern darf.
+With **Claude Opus 4.8** via the API in iterative feedback mode (receiving `readelf -h -l` and `objdump` disassembly on failures, up to 4 rounds):
 
-## Voraussetzungen
-Linux x86-64, Python 3, gcc. Keine Zusatzpakete.
+| Task | Machine Code Size | Raw ELF64 Binary | C (`gcc -O2`) |
+| --- | --- | --- | --- |
+| `T1` Hello World | 162 B | **2/2** (round 1) | 2/2 |
+| `T4` Reverse line | 219–226 B | **2/2** (round 1) | 2/2 |
+| `T7` Expression calculator | 445–736 B | **2/2** (round 2) | 2/2 |
+| `T8` Variable calculator | 727–860 B | **2/2** (rounds 1–2) | 2/2 |
+| `T9` Function calculator (recursion) | ~1.5 KB (planned, never emitted) | **0/2** (hit 128k token cap) | 2/2 (round 1) |
 
-## Lokales Modell testen (z. B. Bonsai über llama.cpp)
-1. Server starten, z. B. `llama-server -m <modell.gguf> --port 8080 -c 32768`
-2. Antworten holen:
-   `python3 frage_modell.py --url http://localhost:8080/v1 --name bonsai27b --laeufe 3`
-   Schon vorhandene Antworten werden übersprungen, ein Abbruch lässt sich also einfach fortsetzen.
-   Dauer und Tokenzahl je Anfrage stehen in laeufe/<name>/protokoll.jsonl.
-3. Prüfen: `python3 pruefen.py laeufe/bonsai27b`
-   Ergebnis je Datei auf dem Bildschirm, Zusammenfassung am Ende, Details in ergebnisse.json.
+- **Where the cliff sits:** Between ~900 bytes and ~1.5 KB of raw machine code, using **40–60× more tokens** than C. Failure mode is *silence*, not buggy code: Opus 4.8 designs the routines, then spends all 128,000 thinking tokens mentally verifying disassembly without emitting a single byte.
+- **Line-by-line offset mode (`bin_offsets`, Run 7):** Zero offset-accounting errors across 8 submissions, showing address math was not the bottleneck — register discipline was.
+- **Claude Opus 5.5 via API:** Refused most raw binary requests under the cyber safety filter; in the tool-enabled initial run (Run 1), all 13 emitted binaries passed on the first try.
+- **1-bit quantized Bonsai 27B (`PTQ1_0`, Run 2):** `0/18` runnable binaries (mostly malformed ELF headers or zero-byte loops) vs. `17/18` in C (~35× token overhead).
+- All raw prompts, model responses, thinking summaries, and checker logs are archived under `laeufe/`.
 
-Nützliche Schalter: `--aufgaben T1,T2`, `--modi bin`, `--max_tokens 32768`, `--temperatur 0.2`.
-Denkende Modelle brauchen viel Platz: bei Abschneiden `--max_tokens` erhöhen. Steht der Hexblock
-mehrfach in der Antwort, wertet pruefen.py den letzten.
+## Quickstart
 
-## Claude direkt über die API (seit v2)
-Läuft auf jedem Linux-Rechner, unter Windows in WSL (Ubuntu). Einmalig `gcc`, `binutils` und das Python-Paket
-`anthropic` installieren, den API-Schlüssel als `ANTHROPIC_API_KEY` setzen, dann z. B.:
-`python3 frage_modell.py --anbieter anthropic --name claude_runden --aufgaben T1,T4,T7 --modi bin_runden,c_runden --laeufe 2 --runden 4 --parallel 4`
-Standard: claude-opus-5-5, adaptives Denken, effort high (`--reasoning_effort`), max_tokens 64000.
-Lehnt der Sicherheitsfilter eine Anfrage ab, steht das als Ablehnung samt Kategorie im Protokoll
-und in ergebnisse.json; ohne weiteren Schalter wird kein anderes Modell als Ersatz benutzt.
+Requires Linux x86-64, Python 3, and `gcc` (no extra Python packages needed):
 
-## Ersatzmodell bei Ablehnung (seit v3, `--ersatz`)
-Lauf 3 (ERGEBNIS.md) zeigte, dass der Sicherheitsfilter über die API fast alle Binär-Anfragen ablehnt (Kategorie cyber).
-Mit `--ersatz` nutzt frage_modell.py den serverseitigen Ersatz der Anthropic-API (Beta `server-side-fallback-2026-07-01`,
-`fallbacks=default`): Opus 5.5 bleibt das angefragte Modell, bei einer Ablehnung wiederholt Anthropic dieselbe Anfrage
-auf dem für die Kategorie vorgesehenen Ersatzmodell (bei cyber derzeit Claude Opus 4.8). Welches Modell geantwortet hat,
-steht je Anfrage in protokoll.jsonl (`usage.modell`, bei Ersatz zusätzlich `usage.ersatz` und `usage.ersatz_wechsel`),
-pruefen.py zeigt es als `[Ersatz: ...]` und schreibt es als `ersatz` in ergebnisse.json. Hinweis: Nach einem Wechsel
-leitet Anthropic gleiche Anfragen etwa eine Stunde lang direkt zum Ersatzmodell; auch das wird als Ersatz vermerkt.
-Ersatzläufe gehören in einen eigenen Laufordner, damit die Modelle nicht vermischt werden, z. B.:
-`python3 frage_modell.py --anbieter anthropic --ersatz --name claude_ersatz --aufgaben T1,T4,T7 --modi bin_runden,c_runden --laeufe 2 --runden 4 --parallel 4`
+```bash
+# Test the checker logic (no API keys required)
+pytest -v
 
-## Rundenmodus (seit v2)
-`--modi bin_runden,c_runden` lässt das Modell nachbessern: Nach jeder Abgabe wird gebaut und getestet,
-bei einem Fehlschlag bekommt das Modell Testfall, erwartete und tatsächliche Ausgabe, Exit-Code bzw.
-Signal und bei binär zusätzlich `readelf -h -l` und eine objdump-Disassemblierung seiner eigenen Bytes.
-Höchstens `--runden` Abgaben (Standard 5). Die Werkzeuge lesen nur, Code erzeugt allein das Modell.
-Ergebnis je Lauf: letzte Abgabe in `<Aufgabe>_<Modus>_<Lauf>.txt`, alle Runden samt Rückmeldung in
-`runden/`, benötigte Runden in protokoll.jsonl und ergebnisse.json (`runden`).
-Beispiel: `python3 frage_modell.py --name test --aufgaben T1,T7 --modi bin_runden,c_runden --runden 4`
-Neue Aufgabe T7 (Ausdrucksrechner mit + - * /, Klammern, Punkt vor Strich, 10 Tests) braucht
-schätzungsweise 1 bis 2 KB Maschinencode und liegt damit deutlich über T1 bis T6.
+# Re-check an archived run folder
+python3 pruefen.py laeufe/bonsai27b
 
-## Versuch bin_offsets (zurückgebaut)
-Lauf 7 (ERGEBNIS.md) hat getestet, ob es hilft, wenn das Modell die Bytes zeilenweise mit Dateioffset und Kommentar
-ausgibt. Ergebnis: keine Offset-Fehler, gleiche Fehlerarten, kein messbarer Tokenvorteil. Der Modus ist aus
-frage_modell.py entfernt; pruefen.py kann das Format weiterhin lesen, damit laeufe/claude_opus48_offsets nachprüfbar bleibt.
-Doppelstart-Schutz: frage_modell.py legt laeufe/<name>/lauf.pid an und verweigert einen zweiten Start auf denselben Ordner.
+# Run against a local OpenAI-compatible server (e.g. llama-server)
+python3 frage_modell.py --url http://localhost:8080/v1 --name my_run --laeufe 3
 
-## Aufgaben vergrößern
-Neue Aufgabe in aufgaben.py eintragen (Text plus Testfälle mit stdin, args, erwartet), z. B. T9, T10 ...
-Ziel ist die Größe zu finden, ab der Binär einbricht und C noch hält.
-T8 (seit v3, Variablenrechner): T7 plus Variablen, Zuweisungen, print-Zeilen, Rest-Operator %, Lesen bis Dateiende,
-10 Tests (bis 26 Variablen, 700 Byte Programm). Erwartete Ausgaben sind gegen einen Referenz-Interpreter und eine
-C-Lösung geprüft. Geschätzt 1 bis 1,5 KB Maschinencode, also etwa das Doppelte von T7.
-Lauf mit Opus 4.8 (Opus 5.5 lehnt Binär über die API meist ab, siehe ERGEBNIS.md Lauf 3):
-`python3 frage_modell.py --anbieter anthropic --modell claude-opus-4-8 --name claude_opus48_T8 --aufgaben T8 --modi bin_runden,c_runden --laeufe 2 --runden 4 --parallel 4`
-T9 (seit v3, Funktionsrechner): T8 plus Funktionsdefinitionen mit 1 bis 4 Parametern, Vergleiche, Bedingungsausdruck
-`? :` mit Auswertung nur des gewählten Zweigs, Rekursion bis Tiefe 200. 10 Tests (Fakultät, ggT, Fibonacci rekursiv mit
-21891 Aufrufen, Collatz, Rangfolge). Geprüft wie T8 mit Referenz-Interpreter und C-Lösung. Neu gegenüber T8 sind
-Aufrufrahmen mit lokalen Parametern über einem rekursiven Parser. Weil T7 schon einmal 64000 Tokens in einer Runde
-verbraucht hat, mit größerer Antwortgrenze starten:
-`python3 frage_modell.py --anbieter anthropic --modell claude-opus-4-8 --name claude_opus48_T9 --aufgaben T9 --modi bin_runden,c_runden --laeufe 2 --runden 4 --parallel 4 --max_tokens 128000`
+# Run against the Anthropic API (requires ANTHROPIC_API_KEY)
+python3 frage_modell.py --anbieter anthropic --name claude_run --aufgaben T1,T4,T7 --modi bin_runden,c_runden --laeufe 2 --runden 4
+```
 
-## Sicherheit
-pruefen.py führt die vom Modell erzeugten Programme aus. Die Aufgaben sind harmlos, das Modell ist
-aber nicht geprüft: am besten in einer VM, einem Container oder unter einem eigenen Benutzer laufen lassen.
+> **Safety:** `pruefen.py` executes the binaries generated by the model. Run untrusted evaluations inside a VM, container, or isolated user account.
 
-## RunPod
-Kompletter Lauf in einem Pod: siehe runpod/ANLEITUNG.md
+## License
 
-## Lizenz
-
-MIT, siehe [LICENSE](LICENSE).
-
-Das gilt für den Code und die Auswertungen in diesem Repo. llama.cpp (MIT), das Anthropic-SDK (MIT) und das Bonsai-Modell (Apache-2.0) sind nicht enthalten, sie werden beim Einrichten geladen und behalten ihre eigenen Lizenzen.
+MIT — see [LICENSE](LICENSE). External tools (`llama.cpp`, Anthropic SDK, Bonsai model) are not bundled and keep their own licenses.
